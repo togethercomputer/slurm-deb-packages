@@ -1,8 +1,9 @@
-ARG BASE_IMAGE=cr.eu-north1.nebius.cloud/soperator/cuda:12.9.0-cudnn-devel-ubuntu24.04
+ARG BASE_IMAGE=cr.eu-north1.nebius.cloud/soperator/cuda:12.9.0-cudnn-devel-ubuntu24.04@sha256:950cced2e52c6b13d7251db8a771188d7ab7d5d7fc9460acdf4b02cd3b14cced
 
 FROM $BASE_IMAGE
 
 ARG DGRCOPY_VERSION=2.5
+ARG GDRCOPY_COMMIT=bda1f60346ffd564b12245662758286a6a5d18d6
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -19,7 +20,10 @@ RUN apt-get update && \
         dkms
 
 # Download gdrcopy sources
-RUN git clone --branch v${DGRCOPY_VERSION} --depth 1 https://github.com/NVIDIA/gdrcopy
+RUN git init gdrcopy && \
+    git -C gdrcopy fetch --depth 1 https://github.com/NVIDIA/gdrcopy ${GDRCOPY_COMMIT} && \
+    git -C gdrcopy checkout --detach FETCH_HEAD && \
+    test "$(git -C gdrcopy rev-parse HEAD)" = "${GDRCOPY_COMMIT}"
 
 # Build deb packages
 RUN cd gdrcopy/packages && \

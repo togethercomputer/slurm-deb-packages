@@ -1,0 +1,1 @@
+deb [signed-by=/usr/share/keyrings/mellanox.asc] http://linux.mellanox.com/public/repo/mlnx_ofed/24.04-0.7.0.0/ubuntu24.04/$(ARCH) ./
