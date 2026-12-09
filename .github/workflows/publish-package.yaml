@@ -7,12 +7,13 @@
 # python, rpm, file) as long as the target repository exists in the instance's content config.
 #
 # prod only. Reusable via workflow_dispatch (Actions tab) and workflow_call (other repos).
+# Vendored from togethercomputer/pulp3 publish-package.yaml; this repo is public, so the internal
+# netbird-join action is replaced by a pinned inline install.
 #
-# dry_run=true runs the publish path up to Pulp and stops there: OIDC assume, the NetBird
-# setup-key read, NetBird join, DNS/TCP 443/HTTPS to the Pulp host and an unauthenticated GET of
-# /api/v3/status/. It reads no publisher credential, authenticates nothing against Pulp, and never
-# creates content or a publication. Callers run it on pull_request so a broken connect path fails
-# before merge.
+# A live run uses the caller repo's pulp-publish environment (deployment branch main only); the
+# role trust accepts only that environment's token subject. dry_run=true checks the inputs and
+# the role variable with no OIDC token, AWS credentials, NetBird key or mesh join, so it is safe
+# on pull_request.
 
 name: Publish package (prod)
 
@@ -48,7 +49,7 @@ on:
         type: boolean
         default: true
       dry_run:
-        description: Verify OIDC, NetBird join and Pulp reachability without authenticating to Pulp, uploading or publishing
+        description: Check the inputs and role variable only; no OIDC, mesh join, upload or publish
         type: boolean
         default: false
   workflow_call:
@@ -80,12 +81,12 @@ on:
         type: string
         default: ""
       dry_run:
-        description: Verify OIDC, NetBird join and Pulp reachability without authenticating to Pulp, uploading or publishing.
+        description: Check the inputs and role variable only; no OIDC, mesh join, upload or publish.
         type: boolean
         default: false
 
 concurrency:
-  group: publish-package-${{ inputs.instance }}-${{ inputs.repository }}-${{ github.run_id }}-${{ inputs.artifact_name }}
+  group: publish-package-${{ inputs.instance }}-${{ inputs.repository }}-${{ inputs.dry_run && format('dry-{0}-{1}', github.run_id, inputs.artifact_name) || 'live' }}
   cancel-in-progress: false
 
 permissions:
@@ -110,28 +111,66 @@ jobs:
           run-id: ${{ inputs.artifact_run_id || github.run_id }}
           github-token: ${{ github.token }}
 
+      - name: Set up Python
+        if: ${{ !inputs.dry_run }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pulp-cli
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/pulp-cli.lock" <<'EOF'
+            annotated-types==0.8.0 --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
+            certifi==2026.11.20 --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+            charset-normalizer==3.5.3 --hash=sha256:96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132 --hash=sha256:e5e4785d8a0adeadfbdf75f4efc357911842674651cbafd7e97f69b11ec3cbc6
+            click==8.4.2 --hash=sha256:e6f9f66136c816745b9d65817da91d61d957fb16e02e4dcd0552553c5a197b76
+            idna==3.21 --hash=sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7
+            multidict==6.7.1 --hash=sha256:55d97cc6dae627efa6a6e548885712d4864b81110ac76fa4e534c03819fa4a56 --hash=sha256:bfde23ef6ed9db7eaee6c37dcec08524cb43903c60b285b172b6c094711b3961
+            packaging==26.2 --hash=sha256:5fc45236b9446107ff2415ce77c807cee2862cb6fac22b8a73826d0693b0980e
+            pulp-cli==0.40.1 --hash=sha256:72dddee99ab717ea2e5d8d488ed5680c19b309a983f6b1e4df48870f171f07f6
+            pulp-cli-deb==0.5.0 --hash=sha256:70e47518e78ace19e7120f49d773ecfa71d666532334c330d287421f8773980a
+            pulp-glue==0.40.1 --hash=sha256:d244c06b64c43e8d142e08f8efd05c136c37ec821b84a0b179b3a367ebb580ed
+            pulp-glue-deb==0.5.0 --hash=sha256:c5a20568d5e661dcee727d04136cca4fa47402ca3adc0d2b7038d11e5e2f1b26
+            pydantic==2.14.4 --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc
+            pydantic-core==2.50.5 --hash=sha256:470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d
+            pyyaml==6.0.4 --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0
+            requests==2.33.1 --hash=sha256:4e6d1ef462f3626a1f0a0a9c42dd93c63bad33f9f1c1937509b8c5c8718ab56a
+            schema==0.7.8 --hash=sha256:00bd977fadc7d9521bf289850cd8a8aa5f4948f575476b8daaa5c1b57af2dce1
+            tomli-w==1.2.0 --hash=sha256:188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90
+            typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+            typing-inspection==0.4.5 --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39
+            urllib3==2.8.0 --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3
+          EOF
+          python3 -m venv "${RUNNER_TEMP}/pulp-cli"
+          "${RUNNER_TEMP}/pulp-cli/bin/pip" install --no-cache-dir --only-binary=:all: --require-hashes --no-deps \
+            -r "${RUNNER_TEMP}/pulp-cli.lock"
+          echo "${RUNNER_TEMP}/pulp-cli/bin" >> "${GITHUB_PATH}"
+
       - name: Resolve prod target (host + publisher secret)
         id: target
         env:
           INSTANCE: ${{ inputs.instance }}
-          USERNAME: ${{ inputs.username }}
+          PUBLISHER: ${{ inputs.username }}
         run: |
           set -euo pipefail
-          case "$INSTANCE" in
+          [[ "${PUBLISHER}" =~ ^[a-z0-9-]+$ ]] || { echo "::error::invalid username '${PUBLISHER}'"; exit 1; }
+          case "${INSTANCE}" in
             private)
               echo "host=repos-private.platform.internal.together.ai" >> "$GITHUB_OUTPUT"
-              echo "pw_secret=platform-prod-pulp3-internal-svc-$USERNAME" >> "$GITHUB_OUTPUT" ;;
+              echo "pw_secret=platform-prod/pulp3-internal/svc-${PUBLISHER}" >> "$GITHUB_OUTPUT" ;;
             public)
               echo "host=repos-public.platform.internal.together.ai" >> "$GITHUB_OUTPUT"
-              echo "pw_secret=platform-prod-pulp-svc-$USERNAME" >> "$GITHUB_OUTPUT" ;;
+              echo "pw_secret=platform-prod/pulp/svc-${PUBLISHER}" >> "$GITHUB_OUTPUT" ;;
             public-tcloud)
               # Reached over the mesh; the publisher password lives in platform's
               # ASM (like every other instance) so the same platform OIDC role
               # reads it in-account -- no cross-account IAM. The runner joins the
               # mesh with the platform github-runners key and reaches this host.
               echo "host=apt-api.internal.together.ai" >> "$GITHUB_OUTPUT"
-              echo "pw_secret=platform-prod-pulp-tcloud-svc-$USERNAME" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::unknown instance $INSTANCE"; exit 1 ;;
+              echo "pw_secret=platform-prod/pulp/tcloud-svc-${PUBLISHER}" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::unknown instance ${INSTANCE}"; exit 1 ;;
           esac
 
       - name: Resolve GHA OIDC role
@@ -149,8 +188,22 @@ jobs:
           fi
           echo "arn=${ROLE_ARN}" >> "$GITHUB_OUTPUT"
 
+      - name: Install NetBird (pinned version and sha256)
+        if: ${{ !inputs.dry_run }}
+        env:
+          NETBIRD_VERSION: "0.84.1"
+          NETBIRD_DEB_SHA256: 9d8718849e7a5c9b798a113b2c6e2ff822e3de915128ac6f787b784fd06cb813
+        run: |
+          set -euo pipefail
+          deb="${RUNNER_TEMP}/netbird_${NETBIRD_VERSION}_linux_amd64.deb"
+          curl -fsSL --retry 5 --retry-all-errors -o "${deb}" "https://github.com/netbirdio/netbird/releases/download/v${NETBIRD_VERSION}/netbird_${NETBIRD_VERSION}_linux_amd64.deb"
+          echo "${NETBIRD_DEB_SHA256}  ${deb}" | sha256sum -c -
+          sudo dpkg -i "${deb}"
+          sudo systemctl enable --now netbird
+
       - name: AWS creds via GitHub OIDC
         id: aws
+        if: ${{ !inputs.dry_run }}
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.0.2
         with:
           role-to-assume: ${{ steps.role.outputs.arn }}
@@ -162,13 +215,13 @@ jobs:
           ROLE_ARN: ${{ steps.role.outputs.arn }}
           EVENT: ${{ github.event_name }}
         run: |
-          echo "::error::OIDC assume of ${ROLE_ARN} failed for ${GITHUB_REPOSITORY} (event ${EVENT}, ref ${GITHUB_REF}); the role trust (platform-infra terraform/bootstrap pulp_publish_trust) accepts only repo:${GITHUB_REPOSITORY}:environment:pulp-publish (or its immutable-ID form)"
+          echo "::error::OIDC assume of ${ROLE_ARN} failed for ${GITHUB_REPOSITORY} (event ${EVENT}, ref ${GITHUB_REF}); the role trust (platform-infra terraform/bootstrap pulp_publish_trust) accepts only repo:${GITHUB_REPOSITORY}:environment:pulp-publish (or its immutable-ID form), and the pulp-publish environment admits only main"
 
-      - name: Read NetBird setup key + Pulp publisher password from Secrets Manager
+      - name: Read NetBird setup key and Pulp publisher password from Secrets Manager
         id: secrets
+        if: ${{ !inputs.dry_run }}
         env:
           PW_SECRET: ${{ steps.target.outputs.pw_secret }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -uo pipefail
           read_secret() {
@@ -186,32 +239,22 @@ jobs:
           fi
           echo "::add-mask::${setupkey}"
           echo "setupkey=${setupkey}" >> "$GITHUB_OUTPUT"
-          # A dry run only joins the mesh; it never reads the publisher credential.
-          if [ "${DRY_RUN}" != "true" ]; then
-            pulpjson="$(read_secret "${PW_SECRET}")" || exit 1
-            # Publisher secret is JSON {"password": "..."} (bootstrap writes it that way); the
-            # NetBird key is a plain string.
-            pulppw="$(jq -r '.password // empty' <<<"${pulpjson}" 2>/dev/null || true)"
-            if [ -z "${pulppw}" ]; then
-              echo "::error::publisher secret ${PW_SECRET} has no .password field"
-              exit 1
-            fi
-            echo "::add-mask::${pulppw}"
-            echo "pulppw=${pulppw}" >> "$GITHUB_OUTPUT"
+          pulpjson="$(read_secret "${PW_SECRET}")" || exit 1
+          pulppw="$(jq -r '.password // empty' <<<"${pulpjson}" 2>/dev/null || true)"
+          if [ -z "${pulppw}" ]; then
+            echo "::error::publisher secret ${PW_SECRET} has no .password field"
+            exit 1
           fi
-
-      - name: Install NetBird (signed apt repo, no curl-pipe-sh)
-        run: |
-          set -euo pipefail
-          curl -fsSL https://pkgs.netbird.io/debian/public.key | sudo gpg --dearmor -o /usr/share/keyrings/netbird-archive-keyring.gpg
-          echo 'deb [signed-by=/usr/share/keyrings/netbird-archive-keyring.gpg] https://pkgs.netbird.io/debian stable main' | sudo tee /etc/apt/sources.list.d/netbird.list
-          sudo apt-get update
-          sudo apt-get install -y netbird
+          echo "::add-mask::${pulppw}"
+          echo "pulppw=${pulppw}" >> "$GITHUB_OUTPUT"
 
       - name: Join NetBird mesh
+        if: ${{ !inputs.dry_run }}
+        env:
+          SETUP_KEY: ${{ steps.secrets.outputs.setupkey }}
         run: |
           set -euo pipefail
-          sudo netbird up --management-url https://access.together.ai:443 --setup-key "${{ steps.secrets.outputs.setupkey }}"
+          sudo netbird up --management-url https://access.together.ai:443 --setup-key "${SETUP_KEY}"
           for _ in $(seq 1 30); do
             sudo netbird status | grep -q "Management: Connected" && break
             sleep 2
@@ -220,6 +263,7 @@ jobs:
 
       - name: Verify Pulp reachability (DNS, TCP 443, HTTPS)
         id: reachability
+        if: ${{ !inputs.dry_run }}
         env:
           HOST: ${{ steps.target.outputs.host }}
         run: |
@@ -245,54 +289,38 @@ jobs:
           sudo netbird status -d 2>/dev/null || true
           exit 1
 
-      - name: Install pulp-cli
-        if: ${{ !inputs.dry_run }}
-        # pulp-cli core ships rpm/python/file/container; the deb command group
-        # is a separate package (pulp-cli-deb) that must be present or
-        # `pulp deb ...` fails with "No such command 'deb'".
-        run: |
-          if command -v pipx >/dev/null 2>&1; then
-            pipx install pulp-cli
-            pipx inject pulp-cli pulp-cli-deb
-          else
-            pip install --user pulp-cli pulp-cli-deb
-          fi
-
       - name: Configure pulp-cli
         if: ${{ !inputs.dry_run }}
         env:
           PULP_PASSWORD: ${{ steps.secrets.outputs.pulppw }}
-          PULP_USERNAME: ${{ inputs.username }}
-          PULP_HOST: ${{ steps.target.outputs.host }}
+          HOST: ${{ steps.target.outputs.host }}
+          PUBLISHER: ${{ inputs.username }}
         run: |
           set -euo pipefail
           mkdir -p ~/.config/pulp
-          cat > ~/.config/pulp/cli.toml <<EOF
-          [cli]
-          base_url = "https://${PULP_HOST}"
-          api_root = "/"
-          username = "${PULP_USERNAME}"
-          password = "${PULP_PASSWORD}"
-          verify_ssl = true
-          EOF
+          jq -rn --arg url "https://${HOST}" --arg user "${PUBLISHER}" --arg pw "${PULP_PASSWORD}" \
+            '"[cli]", "base_url = \($url | tojson)", "api_root = \"/\"", "username = \($user | tojson)", "password = \($pw | tojson)", "verify_ssl = true"' \
+            > ~/.config/pulp/cli.toml
+          chmod 600 ~/.config/pulp/cli.toml
           for _ in $(seq 1 15); do
             pulp status >/dev/null 2>&1 && break
             sleep 4
           done
-          pulp status >/dev/null || { echo "::error::pulp-cli cannot reach https://${{ steps.target.outputs.host }}"; exit 1; }
+          pulp status >/dev/null || { echo "::error::pulp-cli cannot reach https://${HOST}"; exit 1; }
 
-      - name: Dry run (connectivity only; no Pulp auth, no upload)
+      - name: Dry run (inputs only; no OIDC, no mesh)
         id: dry_run
         if: inputs.dry_run
         env:
+          ROLE_ARN: ${{ steps.role.outputs.arn }}
           HOST: ${{ steps.target.outputs.host }}
+          PACKAGE_TYPE: ${{ inputs.package_type }}
+          REPOSITORY: ${{ inputs.repository }}
         run: |
-          set -uo pipefail
-          status="$(curl -fsS --max-time 30 "https://${HOST}/api/v3/status/")" \
-            || { echo "::error::GET https://${HOST}/api/v3/status/ failed"; exit 1; }
-          jq -e '.versions | length > 0' <<<"${status}" >/dev/null \
-            || { echo "::error::https://${HOST}/api/v3/status/ did not return a Pulp status document"; exit 1; }
-          echo "::notice::dry run passed: ${HOST} reachable over NetBird and serving Pulp $(jq -r '[.versions[] | select(.component == "core") | .version][0]' <<<"${status}"); nothing was uploaded or published"
+          set -euo pipefail
+          case "${PACKAGE_TYPE}" in deb | rpm | python | file) ;; *) echo "::error::unknown package_type ${PACKAGE_TYPE}"; exit 1 ;; esac
+          [ -n "${REPOSITORY}" ] || { echo "::error::repository is empty"; exit 1; }
+          echo "::notice::dry run passed: ${PACKAGE_TYPE}:${REPOSITORY} on ${HOST} via ${ROLE_ARN}; no credentials read, nothing uploaded"
 
       - name: Upload + publish
         if: ${{ !inputs.dry_run }}
@@ -320,23 +348,25 @@ jobs:
             echo "::error::failed after 3 attempts: $*"
             return 1
           }
-          files=()
-          read -ra patterns <<<"${ARTIFACTS}"
-          for pattern in "${patterns[@]}"; do
-            mapfile -t -O "${#files[@]}" files < <(compgen -G "${pattern}" || true)
-          done
-          [ ${#files[@]} -gt 0 ] || { echo "::error::no files matched '$ARTIFACTS'"; exit 1; }
+          case "${PACKAGE_TYPE}" in deb | rpm | python | file) ;; *) echo "::error::unknown package_type ${PACKAGE_TYPE}"; exit 1 ;; esac
+          # shellcheck disable=SC2206
+          files=( ${ARTIFACTS} )
+          [ ${#files[@]} -gt 0 ] || { echo "::error::no files matched '${ARTIFACTS}'"; exit 1; }
           for f in "${files[@]}"; do
             echo ">>> uploading $f -> ${PACKAGE_TYPE}:${REPOSITORY}"
-            retry pulp "$PACKAGE_TYPE" content upload --file "$f" --repository "$REPOSITORY"
+            retry pulp "${PACKAGE_TYPE}" content upload --file "$f" --repository "${REPOSITORY}"
           done
-          if [ "$PUBLISH" = "true" ]; then
-            case "$PACKAGE_TYPE" in
+          if [ "${PUBLISH}" = "true" ]; then
+            case "${PACKAGE_TYPE}" in
               deb|rpm)
                 echo ">>> creating ${PACKAGE_TYPE} publication for ${REPOSITORY}"
-                retry pulp "$PACKAGE_TYPE" publication create --repository "$REPOSITORY" ;;
+                retry pulp "${PACKAGE_TYPE}" publication create --repository "${REPOSITORY}" ;;
               *)
                 echo ">>> ${PACKAGE_TYPE} distributions serve the repository directly; no publication step" ;;
             esac
           fi
           echo "done"
+
+      - name: Leave NetBird mesh
+        if: ${{ always() && !inputs.dry_run }}
+        run: sudo netbird deregister || sudo netbird down || true
