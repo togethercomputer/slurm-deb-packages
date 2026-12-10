@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=cr.eu-north1.nebius.cloud/soperator/cuda_base:12.9.0-ubuntu24.04-nccl2.26.5-1-295cb71
+ARG BASE_IMAGE=cr.eu-north1.nebius.cloud/soperator/cuda_base:12.9.0-ubuntu24.04-nccl2.26.5-1-295cb71@sha256:8e953f0e458025ed6435762572ec10992af9ee321a3dc3e97d53fb1ed348819d
 
 FROM $BASE_IMAGE
 
@@ -45,16 +45,17 @@ RUN apt install -y --update \
 
 
 # Download Slurm
+COPY pinned/SHA256SUMS /tmp/SHA256SUMS
 RUN cd /usr/src && \
     wget https://download.schedmd.com/slurm/slurm-${SLURM_VERSION}.tar.bz2 && \
+    grep -F "  slurm-${SLURM_VERSION}.tar.bz2" /tmp/SHA256SUMS | sha256sum -c - && \
     tar -xvf slurm-${SLURM_VERSION}.tar.bz2 && \
     rm -rf slurm-${SLURM_VERSION}.tar.bz2
 
 # Install Openmpi
-RUN cd /etc/apt/sources.list.d && \
-    wget https://linux.mellanox.com/public/repo/mlnx_ofed/${OFED_VERSION}/ubuntu24.04/mellanox_mlnx_ofed.list && \
-    wget -qO - https://www.mellanox.com/downloads/ofed/RPM-GPG-KEY-Mellanox | apt-key add - && \
-    apt update && \
+COPY pinned/mellanox/RPM-GPG-KEY-Mellanox.asc /usr/share/keyrings/mellanox.asc
+COPY pinned/mellanox/mellanox_mlnx_ofed-${OFED_VERSION}.list /etc/apt/sources.list.d/mellanox_mlnx_ofed.list
+RUN apt update && \
     apt install openmpi=${OPENMPI_VERSION}-${OPENMPI_SUBVERSION}
 
 ENV PATH=/usr/mpi/gcc/openmpi-${OPENMPI_VERSION}/bin:$PATH

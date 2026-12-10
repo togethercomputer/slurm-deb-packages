@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=cr.eu-north1.nebius.cloud/soperator/cuda_base:13.0.2-ubuntu24.04-nccl2.28.7-1-14542c2
+ARG BASE_IMAGE=cr.eu-north1.nebius.cloud/soperator/cuda_base:13.0.2-ubuntu24.04-nccl2.28.7-1-14542c2@sha256:ea2918de68b77350d573f40df8d8ff719804a0160d0b221a64525693013644cc
 
 FROM $BASE_IMAGE
 
@@ -20,10 +20,9 @@ RUN apt-get update && \
         libpmix-dev
 
 # Install Openmpi
-RUN cd /etc/apt/sources.list.d && \
-    wget https://linux.mellanox.com/public/repo/mlnx_ofed/${OFED_VERSION}/ubuntu24.04/mellanox_mlnx_ofed.list && \
-    wget -qO - https://www.mellanox.com/downloads/ofed/RPM-GPG-KEY-Mellanox | apt-key add - && \
-    apt update && \
+COPY pinned/mellanox/RPM-GPG-KEY-Mellanox.asc /usr/share/keyrings/mellanox.asc
+COPY pinned/mellanox/mellanox_mlnx_ofed-${OFED_VERSION}.list /etc/apt/sources.list.d/mellanox_mlnx_ofed.list
+RUN apt update && \
     apt install openmpi=${OPENMPI_VERSION}-${OPENMPI_SUBVERSION}
 
 ENV PATH=$PATH:/usr/mpi/gcc/openmpi-${OPENMPI_VERSION}/bin
